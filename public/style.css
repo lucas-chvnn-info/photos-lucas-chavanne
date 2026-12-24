@@ -554,3 +554,8 @@ dl.fiche a { color: var(--accent); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* Sous 16 px, l'iPhone zoome quand on touche un champ. */
+@media (pointer: coarse) {
+  .recherche input, .formulaire input, .formulaire-album input:not([name="titre"]), .formulaire-album textarea { font-size: 16px; }
+}
