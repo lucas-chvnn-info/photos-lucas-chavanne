@@ -7,7 +7,7 @@ import exifr from "exifr";
 import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdir, readFile, writeFile, rm } from "node:fs/promises";
+import { mkdir, open, readFile, rename, writeFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { analyserPhoto, etatIA, CATEGORIES, MODELE } from "./ai.js";
@@ -34,7 +34,12 @@ let photos = [];
 let albums = [];
 try {
   ({ photos = [], albums = [] } = JSON.parse(await readFile(FICHIER_PRIVE, "utf8")));
-} catch {
+} catch (e) {
+  // Fichier présent mais illisible : on s'arrête, sinon une galerie vide serait enregistrée par-dessus.
+  if (e.code !== "ENOENT") {
+    console.error(`Impossible de lire ${FICHIER_PRIVE} : ${e.message}\nLa galerie n'est pas démarrée pour ne rien écraser. Restaure ce fichier depuis une sauvegarde.`);
+    process.exit(1);
+  }
   // Première fois : reprise de l'ancien format (un seul fichier public).
   try {
     photos = JSON.parse(await readFile(ANCIEN_FICHIER, "utf8"));
@@ -47,14 +52,28 @@ const trouver = (id) => photos.find((p) => p.id === id);
 const trouverAlbum = (id) => albums.find((a) => a.id === id);
 const parDate = (a, b) => (a.prise_le ?? a.ajoutee_le).localeCompare(b.prise_le ?? b.ajoutee_le);
 
+// Écrit à côté puis remplace d'un coup : une coupure de courant laisse l'ancienne version intacte.
+async function ecrireFichier(fichier, contenu) {
+  const tmp = `${fichier}.tmp`;
+  const f = await open(tmp, "w");
+  try {
+    await f.writeFile(contenu);
+    await f.sync();
+  } finally {
+    await f.close();
+  }
+  await rename(tmp, fichier);
+}
+
 let ecriture = Promise.resolve();
 function sauvegarder() {
   photos.sort((a, b) => parDate(b, a));
   const prive = JSON.stringify({ albums, photos }, null, 2) + "\n";
   const publie = JSON.stringify(exporter(false)) + "\n";
-  ecriture = ecriture.then(async () => {
-    await writeFile(FICHIER_PRIVE, prive);
-    await writeFile(FICHIER_PUBLIC, publie);
+  // catch : une écriture ratée (disque plein…) ne doit pas bloquer toutes les suivantes.
+  ecriture = ecriture.catch(() => {}).then(async () => {
+    await ecrireFichier(FICHIER_PRIVE, prive);
+    await ecrireFichier(FICHIER_PUBLIC, publie);
     await rm(ANCIEN_FICHIER, { force: true });
   });
   return ecriture;
